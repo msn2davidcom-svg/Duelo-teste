@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teste de conexão online — Duelo Pokémon</title>
+<style>
+  :root { --bg:#0c1220; --panel:#162038; --line:#2d3f66; --gold:#e8c35a; --text:#e9edf7; --muted:#8c9bbd; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  h1 { font-size:18px; color:var(--gold); margin:0 0 12px; }
+  .painel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px; margin-bottom:12px; }
+  .aviso { color:var(--muted); font-size:13px; line-height:1.5; }
+  button { background:var(--gold); color:var(--bg); border:none; padding:10px 16px; border-radius:6px; font-weight:600; font-size:15px; cursor:pointer; margin:4px 4px 4px 0; }
+  button.sec { background:#1e2b4a; color:var(--text); border:1px solid var(--line); font-weight:500; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  input { background:#1e2b4a; border:1px solid var(--line); border-radius:6px; padding:10px; color:var(--text); font-size:16px; width:170px; text-transform:uppercase; letter-spacing:.1em; }
+  .codigo { font-size:34px; font-weight:700; color:var(--gold); letter-spacing:.2em; margin:8px 0; }
+  ol li { margin-bottom:6px; }
+  #status { font-weight:600; margin-top:8px; }
+  #lista div { padding:6px 0; border-bottom:1px solid var(--line); }
+  .ok { color:#7ddc8a; } .erro { color:#ff8a80; }
+</style>
+</head>
+<body>
+
+<h1>Teste de conexão online</h1>
+
+<div class="painel">
+  <div class="aviso">
+    <strong>Como testar com outra pessoa:</strong>
+    <ol>
+      <li>Quem vai criar a sala toca em <em>Criar sala</em> e recebe um código.</li>
+      <li>Envie o código para a outra pessoa.</li>
+      <li>A outra pessoa digita o código e toca em <em>Entrar na sala</em>.</li>
+      <li>Quando as duas aparecerem na lista abaixo, a conexão está funcionando.</li>
+    </ol>
+  </div>
+</div>
+
+<div class="painel">
+  <button id="btn-criar" onclick="criarSala()" disabled>Criar sala</button>
+  <div id="codigo-area"></div>
+  <div style="margin-top:12px">
+    <input id="codigo" type="text" maxlength="4" placeholder="Código">
+    <button class="sec" id="btn-entrar" onclick="entrarSala()" disabled>Entrar na sala</button>
+  </div>
+  <div id="status" class="aviso">Conectando ao servidor...</div>
+</div>
+
+<div class="painel">
+  <strong>Jogadores na sala</strong>
+  <div id="lista" class="aviso" style="margin-top:8px">Nenhuma sala aberta.</div>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script>
+// ------------------------------------------------------------------
+// Configuração do projeto Firebase (não é senha: a segurança vem das regras do banco)
+const firebaseConfig = {
+  apiKey: "AIzaSyCuJT4cXtCGqG8oc79pw9XlDQ7qQ79SKN8",
+  authDomain: "pkmduelingbook.firebaseapp.com",
+  databaseURL: "https://pkmduelingbook-default-rtdb.firebaseio.com",
+  projectId: "pkmduelingbook",
+  storageBucket: "pkmduelingbook.firebasestorage.app",
+  messagingSenderId: "287540064698",
+  appId: "1:287540064698:web:d7e35dcc1d7178b5f3ed83"
+};
+// ------------------------------------------------------------------
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+let uid = null;
+let salaAtual = null;
+let ouvinte = null;
+
+function setStatus(texto, classe) {
+  const el = document.getElementById('status');
+  el.textContent = texto;
+  el.className = classe || 'aviso';
+}
+
+function gerarCodigo() {
+  const letras = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  let c = '';
+  for (let i = 0; i < 4; i++) c += letras[Math.floor(Math.random() * letras.length)];
+  return c;
+}
+
+// Entra anonimamente: cada navegador ganha um identificador próprio
+firebase.auth().signInAnonymously()
+  .then(cred => {
+    uid = cred.user.uid;
+    document.getElementById('btn-criar').disabled = false;
+    document.getElementById('btn-entrar').disabled = false;
+    setStatus('Conectado ao servidor.', 'ok');
+  })
+  .catch(err => setStatus('Erro ao conectar: ' + err.message, 'erro'));
+
+function criarSala() {
+  const codigo = gerarCodigo();
+  const ref = db.ref('salas/' + codigo + '/jogadores/' + uid);
+  ref.set({ nome: 'Jogador ' + (uid.slice(0, 4)), entrou: Date.now() })
+    .then(() => {
+      document.getElementById('codigo-area').innerHTML =
+        '<div class="aviso">Código da sala:</div><div class="codigo">' + codigo + '</div>';
+      acompanharSala(codigo);
+      setStatus('Sala criada. Aguardando a outra pessoa...', 'ok');
+    })
+    .catch(err => setStatus('Não consegui criar a sala: ' + err.message, 'erro'));
+}
+
+function entrarSala() {
+  const codigo = document.getElementById('codigo').value.trim().toUpperCase();
+  if (codigo.length !== 4) { setStatus('O código tem 4 letras.', 'erro'); return; }
+  db.ref('salas/' + codigo + '/jogadores').once('value')
+    .then(snap => {
+      if (!snap.exists()) { setStatus('Sala não encontrada. Confira o código.', 'erro'); return; }
+      return db.ref('salas/' + codigo + '/jogadores/' + uid).set({ nome: 'Jogador ' + (uid.slice(0, 4)), entrou: Date.now() })
+        .then(() => {
+          document.getElementById('codigo-area').innerHTML =
+            '<div class="aviso">Você entrou na sala:</div><div class="codigo">' + codigo + '</div>';
+          acompanharSala(codigo);
+          setStatus('Conectado à sala.', 'ok');
+        });
+    })
+    .catch(err => setStatus('Não consegui entrar: ' + err.message, 'erro'));
+}
+
+// Mostra em tempo real quem está na sala
+function acompanharSala(codigo) {
+  salaAtual = codigo;
+  if (ouvinte) ouvinte.off();
+  ouvinte = db.ref('salas/' + codigo + '/jogadores');
+  ouvinte.on('value', snap => {
+    const jogadores = snap.val() || {};
+    const nomes = Object.values(jogadores);
+    const lista = document.getElementById('lista');
+    lista.innerHTML = nomes.map(j => '<div>' + j.nome + '</div>').join('');
+    if (nomes.length >= 2) setStatus('Os 2 jogadores estão conectados. Conexão funcionando!', 'ok');
+  });
+}
+</script>
+</body>
+</html>
