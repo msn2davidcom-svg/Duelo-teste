@@ -190,6 +190,16 @@
   .col-premios .verso-grade { position: relative; left: auto; right: auto; top: auto; aspect-ratio: 5 / 7; border-radius: 3px; background: var(--verso-img) center / cover no-repeat; border: 1px solid #4b5f99; }
   .col-premios .rotulo { grid-column: 1 / -1; }
   .visu-carta { width: min(300px, 80%); margin: 0 auto; }
+  .caixa-carta { max-width: 720px; }
+  .corpo-carta { display: flex; gap: 14px; align-items: flex-start; }
+  .visu-carta-lateral { width: 260px; flex: 0 0 260px; }
+  .visu-carta-lateral img, .visu-carta-lateral .sem-img { width: 100%; height: auto; aspect-ratio: 5 / 7; border-radius: 10px; object-fit: contain; }
+  .coluna-op { flex: 1; display: grid; gap: 6px; align-content: start; max-height: 62vh; overflow-y: auto; }
+  @media (max-width: 600px) {
+    .corpo-carta { flex-direction: column; align-items: center; }
+    .visu-carta-lateral { width: 220px; flex: none; }
+    .coluna-op { width: 100%; max-height: none; }
+  }
   .visu-carta img, .visu-carta .sem-img { width: 100%; height: auto; aspect-ratio: 5 / 7; border-radius: 10px; object-fit: contain; }
   .visu-texto { white-space: pre-line; font-size: 13px; line-height: 1.5; }
   .badge { position: absolute; z-index: 8; min-width: 24px; height: 24px; padding: 0 5px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.6); pointer-events: none; }
@@ -261,6 +271,10 @@
     .mao { min-height: 130px; justify-content: center; }
     .mao button { width: 84px; }
   }
+  .girado { transform: rotate(180deg); }
+  .entrar { animation: entrar-carta .5s ease-out; }
+  @keyframes entrar-carta { from { opacity: 0; transform: scale(.7); } to { opacity: 1; transform: scale(1); } }
+  .anexo { border: 2px solid #fff; z-index: 9; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
@@ -358,6 +372,11 @@
       </ol>
 
       <div class="linha-acoes" style="margin-top:12px">
+        <label class="aviso" style="margin:0">Seu nome
+          <input id="nome-jogador" type="text" maxlength="20" placeholder="Ex.: David" style="margin-left:4px;width:160px" oninput="salvarNomeJogador()">
+        </label>
+      </div>
+      <div class="linha-acoes" style="margin-top:12px">
         <label class="aviso" style="margin:0">Seu deck
           <select id="deck-online" style="margin-left:4px"></select>
         </label>
@@ -419,14 +438,23 @@
         <div class="mao" id="eu-mao"></div>
       </div>
 
-      <div class="barra-acoes">
+      <div class="barra-acoes" id="barra-principal">
         <button class="btn" id="btn-encerrar" onclick="encerrarTurno()">Encerrar turno</button>
+        <button class="btn sec pequeno" onclick="abrirHistorico()">Histórico</button>
         <button class="btn sec pequeno" onclick="moeda()">Moeda</button>
         <button class="btn sec pequeno" onclick="abrirSeletorValor('dano', 'Aplicar dano')">Dano</button>
         <button class="btn sec pequeno" onclick="abrirSeletorValor('cura', 'Aplicar cura')">Cura</button>
         <button class="btn sec pequeno" onclick="abrirSeletorValor('aumento', 'Aumento de vida')">Aumento de vida</button>
         <button class="btn sec pequeno" onclick="abrirCondicao()">Condição</button>
         <button class="btn sec pequeno" onclick="abrirAjudaCondicoes()" title="Entender as condições">?</button>
+      </div>
+      <div class="painel" id="chat-box" hidden style="margin-top:6px">
+        <h2>Chat</h2>
+        <div id="chat-msgs" class="historico" style="max-height:140px"></div>
+        <div class="linha-acoes" style="margin-top:6px">
+          <input id="chat-texto" type="text" maxlength="300" placeholder="Digite uma mensagem" style="flex:1" onkeydown="if(event.key==='Enter')enviarChat()">
+          <button class="btn pequeno" onclick="enviarChat()">Enviar</button>
+        </div>
       </div>
       <div class="painel" id="painel-historico" style="margin-top:6px" hidden>
         <h2>Histórico</h2>
@@ -829,7 +857,37 @@ function iniciarDuelo(deck1, deck2, modo) {
 
 function comprar(L, n) { for (let k = 0; k < (n === undefined ? 1 : n); k++) if (L.baralho.length) L.mao.push(L.baralho.shift()); }
 function mostrarMsg(t) { $('msg-batalha').textContent = t; }
-function logar(t) { jogo.historico.push('T' + jogo.turno + ' · ' + NOME_JOGADOR[jogo.atual] + ': ' + t); if (jogo.historico.length > 200) jogo.historico.shift(); }
+let recebendoAcao = false;
+function rotuloJogador(j) { return online ? (j === 0 ? nomeParaUid(online.uid) : (online.nomeOponente || 'Adversário')) : NOME_JOGADOR[j]; }
+function logarPara(j, t) {
+  jogo.historico.push({ t: jogo.turno, j, x: t });
+  if (jogo.historico.length > 300) jogo.historico.shift();
+}
+function logar(t) {
+  let j = online ? 0 : jogo.atual;
+  if (online && recebendoAcao) j = 1;
+  logarPara(j, t);
+}
+function textoHistorico(e) {
+  if (typeof e === 'string') return e;
+  return 'T' + e.t + ' · ' + rotuloJogador(e.j) + ': ' + e.x;
+}
+function abrirHistorico() {
+  if (!jogo) { mostrarMsg('Inicie um jogo primeiro.'); return; }
+  $('menu-titulo').textContent = 'Histórico da partida';
+  const corpo = $('menu-opcoes');
+  corpo.className = 'menu-opcoes';
+  corpo.innerHTML = '';
+  const lista = document.createElement('div');
+  lista.className = 'historico';
+  lista.style.maxHeight = '60vh';
+  if (!jogo.historico.length) lista.textContent = 'Nenhuma ação ainda.';
+  jogo.historico.forEach(e => { const d = document.createElement('div'); d.textContent = textoHistorico(e); lista.appendChild(d); });
+  corpo.appendChild(lista);
+  corpo.appendChild(botaoFechar());
+  atualizarGiro();
+  $('menu').hidden = false;
+}
 function snapshot() { pilhaDesfazer.push(JSON.stringify(jogo)); if (pilhaDesfazer.length > 60) pilhaDesfazer.shift(); }
 
 function pagaCusto(anexos, custo) {
@@ -1041,28 +1099,58 @@ function verificarFim() {
 }
 
 // -------- menus e listas --------
+let cartaAberta = null;
+let ladoAtivo = null;   // lado do último toque em carta ou área (modo offline)
+function atualizarGiro() {
+  const lado = ladoAtivo !== null ? ladoAtivo : (jogo ? jogo.atual : 0);
+  const girado = !online && !!jogo && lado === 1;   // jogador 2 vê os botões e menus de ponta-cabeça
+  const barra = $('barra-principal');
+  if (barra) barra.classList.toggle('girado', girado);
+  const caixa = $('menu').querySelector('.caixa');
+  if (caixa) caixa.classList.toggle('girado', girado);
+}
+let menuVersao = 0;
+
 function abrirMenu(titulo, opcoes, info, instCarta) {
+  menuVersao++;
+  if (instCarta) cartaAberta = instCarta;
   $('menu-titulo').textContent = titulo;
+  const caixa = $('menu').querySelector('.caixa');
+  caixa.classList.toggle('caixa-carta', !!cartaAberta);
   const corpo = $('menu-opcoes');
   corpo.className = 'menu-opcoes';
   corpo.innerHTML = '';
-  if (instCarta) {
+  let coluna = corpo;
+  if (cartaAberta) {
+    const wrap = document.createElement('div');
+    wrap.className = 'corpo-carta';
     const g = document.createElement('div');
-    g.className = 'visu-carta';
-    g.appendChild(criarImagemOuNome(cartas[instCarta.uid]));
-    corpo.appendChild(g);
+    g.className = 'visu-carta-lateral';
+    g.appendChild(criarImagemOuNome(cartas[cartaAberta.uid]));
+    wrap.appendChild(g);
+    coluna = document.createElement('div');
+    coluna.className = 'coluna-op';
+    wrap.appendChild(coluna);
+    corpo.appendChild(wrap);
   }
-  if (info) { const p = document.createElement('div'); p.className = 'aviso'; p.textContent = info; corpo.appendChild(p); }
+  if (info) { const p = document.createElement('div'); p.className = 'aviso'; p.textContent = info; coluna.appendChild(p); }
   opcoes.filter(o => o.texto !== 'Fechar' && !(instCarta && o.texto === 'Visualizar carta')).forEach(o => {
     const b = document.createElement('button');
     b.className = 'btn sec'; b.textContent = o.texto; b.disabled = !!o.desabilitado;
-    b.onclick = () => { fecharMenu(); const err = o.fn ? o.fn() : null; if (err) mostrarMsg(err); renderJogo(); };
-    corpo.appendChild(b);
+    b.onclick = () => {
+      const v = menuVersao;
+      const err = o.fn ? o.fn() : null;
+      if (err) mostrarMsg(err);
+      if (menuVersao === v) fecharMenu();   // só fecha se a ação não abriu outro submenu
+      renderJogo();
+    };
+    coluna.appendChild(b);
   });
-  corpo.appendChild(botaoFechar());
+  coluna.appendChild(botaoFechar());
+  atualizarGiro();
   $('menu').hidden = false;
 }
-function fecharMenu() { $('menu').hidden = true; }
+function fecharMenu() { $('menu').hidden = true; cartaAberta = null; }
 
 function botaoFechar() {
   const b = document.createElement('button');
@@ -1086,6 +1174,7 @@ function abrirLista(titulo, itens, vazio) {
     corpo.appendChild(b);
   });
   corpo.appendChild(botaoFechar());
+  atualizarGiro();
   $('menu').hidden = false;
 }
 
@@ -1103,6 +1192,7 @@ function opcoesSlots(i, dono) {
 function menuCartaMao(i) {
   const loc = localizar(i);
   const dono = loc.dono;
+  ladoAtivo = dono;
   const L = jogo.lados[dono];
   const alvosEmJogo = () => {
     const lista = [];
@@ -1173,6 +1263,7 @@ function visualizarCarta(i) {
   fechar.textContent = 'Fechar';
   fechar.onclick = () => fecharMenu();
   corpo.appendChild(fechar);
+  atualizarGiro();
   $('menu').hidden = false;
 }
 
@@ -1207,6 +1298,7 @@ function menuNoJogo(i, zona) {
   const loc = localizar(i);
   if (!loc) return;
   const dono = loc.dono;
+  ladoAtivo = dono;
   const ops = [];
   ops.push({ texto: 'Visualizar carta', fn: () => { visualizarCarta(i); return null; } });
   if (zona === 'ativo' && ehPokemon(i)) {
@@ -1265,6 +1357,7 @@ function menuNoJogo(i, zona) {
 }
 
 function menuBaralho(dono) {
+  ladoAtivo = dono;
   const L = jogo.lados[dono];
   abrirMenu('Baralho de ' + NOME_JOGADOR[dono] + ' (' + L.baralho.length + ')', [
     { texto: 'Puxar 1 carta', fn: () => executar('Puxou 1 carta', () => { if (!L.baralho.length) return 'Baralho vazio.'; comprar(L, 1); return null; }) },
@@ -1278,6 +1371,7 @@ function menuBaralho(dono) {
 }
 
 function verBaralho(dono) {
+  ladoAtivo = dono;
   const L = jogo.lados[dono];
   abrirLista('Baralho (toque numa carta para revelar e puxar)', L.baralho.map(i => ({
     inst: i,
@@ -1286,6 +1380,7 @@ function verBaralho(dono) {
 }
 
 function verDescarte(dono) {
+  ladoAtivo = dono;
   const L = jogo.lados[dono];
   abrirLista('Descarte de ' + NOME_JOGADOR[dono], L.descarte.map(i => ({
     inst: i,
@@ -1307,6 +1402,7 @@ function setLayoutPremios(modo) {
 }
 
 function menuPremio(dono) {
+  ladoAtivo = dono;
   const L = jogo.lados[dono];
   abrirMenu('Prêmios de ' + NOME_JOGADOR[dono] + ' (' + L.premios.length + ')', [
     { texto: 'Pegar 1 prêmio para a mão', desabilitado: !L.premios.length, fn: () => executar('Pegou 1 prêmio', () => { L.mao.push(L.premios.shift()); return null; }) },
@@ -1442,6 +1538,7 @@ function abrirSeletorValor(tipo, rotulo, soDoLado) {
   const fechar = document.createElement('button');
   fechar.className = 'btn sec'; fechar.textContent = 'Fechar'; fechar.onclick = () => fecharMenu();
   corpo.appendChild(fechar);
+  atualizarGiro();
   $('menu').hidden = false;
 }
 
@@ -1486,14 +1583,25 @@ function escolherAlvoCondicao(c) {
 
 function siglas(i) { return i.condicoes.map(c => CONDICOES.find(x => x.id === c).sigla).join(' '); }
 
+let camposVistos = new Set();
+let entradas = {};
+function recemEntrou(chave) {
+  if (!(chave in entradas)) entradas[chave] = Date.now();
+  return Date.now() - entradas[chave] < 800;
+}
+let mirrorVistos = new Set();
+let mirrorAtual = new Set();
+
 function slotDe(inst, classe, onclick, rotulo) {
   const d = document.createElement('div');
   d.className = classe + (inst ? ' com-carta' : '');
   if (inst) {
+    if (recemEntrou(inst.id)) d.classList.add('entrar');
     d.appendChild(criarImagemOuNome(cartas[inst.uid]));
     inst.anexos.forEach((a, k) => {
       const mini = document.createElement('div');
       mini.className = a.modoAnexo === 'ferramenta' ? 'anexo anexo-esq' : 'anexo anexo-baixo';
+      if (recemEntrou(a.id)) mini.classList.add('entrar');
       if (a.modoAnexo === 'ferramenta') mini.style.top = (18 + k * 12) + '%';
       else mini.style.right = (-6 - k * 14) + '%';
       mini.appendChild(criarImagemOuNome(cartas[a.uid]));
@@ -1590,11 +1698,23 @@ function renderJogo() {
   $('eu-titulo').textContent = 'Vez de ' + NOME_JOGADOR[atual] + ' · Turno ' + jogo.turno + (jogo.pendente ? ' · escolha um Ativo' : '');
 
   $('historico').innerHTML = '';
-  jogo.historico.slice(-40).reverse().forEach(t => { const p = document.createElement('div'); p.textContent = t; $('historico').appendChild(p); });
+  jogo.historico.slice(-80).forEach(e => { const p = document.createElement('div'); p.textContent = textoHistorico(e); $('historico').appendChild(p); });
   $('btn-encerrar').disabled = jogo.vencedor !== null;
   $('btn-comprar').disabled = jogo.vencedor !== null;
   verificarFim();
   if (online) { renderMirror(); publicarEstado(); $('btn-encerrar').disabled = !meuTurno() || !online.oponente; salvarSessao(); }
+  atualizarCamposVistos();
+  atualizarGiro();
+  $('chat-box').hidden = !online;
+}
+
+function atualizarCamposVistos() {
+  const ids = new Set();
+  jogo.lados.forEach(L => [L.ativo, ...L.banco].forEach(i => {
+    if (i) { ids.add(i.id); i.anexos.forEach(a => ids.add(a.id)); }
+  }));
+  if (jogo.estadio) ids.add(jogo.estadio.id);
+  camposVistos = ids;
 }
 
 function abrirInicio() {
@@ -1638,7 +1758,7 @@ function aplicarRegras() {
 function irPara(nome) {
   document.querySelectorAll('[data-view]').forEach(t => t.classList.toggle('ativa', t.dataset.view === nome));
   document.querySelectorAll('[data-tab]').forEach(a => a.setAttribute('aria-selected', a.dataset.tab === nome ? 'true' : 'false'));
-  if (nome === 'online') atualizarSeletorOnline();
+  if (nome === 'online') { atualizarSeletorOnline(); $('nome-jogador').value = (localStorage.getItem('duelo-nome') || ''); }
   if (nome === 'batalha') { if (jogo && jogo.vencedor === null) { $('campo').hidden = false; renderJogo(); } else abrirInicio(); }
 }
 
@@ -1709,6 +1829,15 @@ function gerarCodigoSala() {
   return c;
 }
 
+function nomeParaUid(uid) {
+  let n = '';
+  try { n = (localStorage.getItem('duelo-nome') || '').trim(); } catch (e) { }
+  return n || ('Jogador ' + uid.slice(0, 4));
+}
+function salvarNomeJogador() {
+  try { localStorage.setItem('duelo-nome', $('nome-jogador').value.trim()); } catch (e) { }
+  if (online && online.db) online.db.ref('salas/' + online.codigo + '/jogadores/' + online.uid + '/nome').set(nomeParaUid(online.uid));
+}
 function deckNomeSelecionado() { const v = $('deck-online').value; return decksSalvos[v] ? decksSalvos[v].nome : null; }
 
 function deckOnlineEscolhido() {
@@ -1729,7 +1858,7 @@ function criarSala() {
   entrarAnonimo().then(user => {
     const codigo = gerarCodigoSala();
     online = { codigo, uid: user.uid, db, deck, deckNome: deckNomeSelecionado(), mirror: null, criador: true };
-    return db.ref('salas/' + codigo + '/jogadores/' + user.uid).set({ nome: 'Jogador ' + user.uid.slice(0, 4), entrou: Date.now() })
+    return db.ref('salas/' + codigo + '/jogadores/' + user.uid).set({ nome: nomeParaUid(user.uid), entrou: Date.now() })
       .then(() => comecarOnline());
   }).catch(err => statusOnline('Não consegui criar a sala: ' + err.message, 'erro'));
 }
@@ -1742,7 +1871,7 @@ function entrarSala() {
   if (!deck) { statusOnline('Escolha um deck salvo antes de entrar.', 'erro'); return; }
   entrarAnonimo().then(user => db.ref('salas/' + codigo + '/jogadores').once('value').then(snap => {
     if (!snap.exists()) throw new Error('Sala não encontrada. Confira o código.');
-    return db.ref('salas/' + codigo + '/jogadores/' + user.uid).set({ nome: 'Jogador ' + user.uid.slice(0, 4), entrou: Date.now() })
+    return db.ref('salas/' + codigo + '/jogadores/' + user.uid).set({ nome: nomeParaUid(user.uid), entrou: Date.now() })
       .then(() => { online = { codigo, uid: user.uid, db, deck, deckNome: deckNomeSelecionado(), mirror: null, criador: false }; comecarOnline(); });
   })).catch(err => statusOnline('Não consegui entrar: ' + err.message, 'erro'));
 }
@@ -1766,7 +1895,7 @@ function montarPublico() {
     curas: (i.curas || []).map(c => ({ valor: c.valor, fase: c.fase }))
   } : null;
   return {
-    nome: 'Jogador ' + online.uid.slice(0, 4),
+    nome: nomeParaUid(online.uid),
     ativo: pc(L.ativo),
     banco: L.banco.map(pc),
     estadio: jogo.estadio ? jogo.estadio.uid : null,
@@ -1804,9 +1933,22 @@ function renderMirror() {
   const slot = (pc, classe, rotulo, alvo) => {
     const d = document.createElement('div');
     d.className = classe + (pc ? ' com-carta' : '');
+    if (pc && alvo) {
+      const chave = alvo.zona + ':' + (alvo.indice === undefined ? '' : alvo.indice) + ':' + pc.uid;
+      mirrorAtual.add(chave);
+      if (recemEntrou('m:' + chave)) d.classList.add('entrar');
+    }
     if (pc) {
       if (img(pc.uid)) { const i = document.createElement('img'); i.src = img(pc.uid); d.appendChild(i); }
       else { const t = document.createElement('div'); t.className = 'sem-img'; t.textContent = cm[pc.uid] ? cm[pc.uid].nome : '?'; d.appendChild(t); }
+      (pc.anexos || []).forEach((a, k) => {
+        const mini = document.createElement('div');
+        mini.className = a.modo === 'ferramenta' ? 'anexo anexo-esq' : 'anexo anexo-baixo';
+        if (a.modo === 'ferramenta') mini.style.top = (18 + k * 12) + '%';
+        else mini.style.right = (-6 - k * 14) + '%';
+        if (img(a.uid)) { const ai = document.createElement('img'); ai.src = img(a.uid); mini.appendChild(ai); }
+        d.appendChild(mini);
+      });
       if (pc.dano > 0) { const b = document.createElement('div'); b.className = 'badge badge-dano'; b.textContent = '-' + pc.dano; d.appendChild(b); }
       if (pc.bonusHp > 0) { const b = document.createElement('div'); b.className = 'badge badge-aumento'; b.textContent = '+' + pc.bonusHp; d.appendChild(b); }
       if ((pc.condicoes || []).length) {
@@ -1818,6 +1960,7 @@ function renderMirror() {
     if (pc && alvo) d.onclick = () => menuAlvoOnline(pc, alvo);
     return d;
   };
+  mirrorAtual = new Set();
   if (!m) {
     boxAtivo.innerHTML = '<div class="aviso">Aguardando o adversário</div>';
     boxBanco.innerHTML = ''; boxMao.innerHTML = ''; boxPremios.innerHTML = ''; boxBaralho.innerHTML = ''; boxDesc.innerHTML = ''; info.textContent = '';
@@ -1836,7 +1979,20 @@ function renderMirror() {
   boxMao.innerHTML = '';
   for (let k = 0; k < (m.mao || 0); k++) { const v = document.createElement('div'); v.className = 'verso'; v.style.width = '40px'; boxMao.appendChild(v); }
   if (!(m.mao || 0)) boxMao.innerHTML = '<div class="aviso" style="margin:0">Mão vazia</div>';
-  info.textContent = 'Adversário' + (m.conectado === false ? ' (offline)' : '') + ' · Mão: ' + (m.mao || 0) + ' · Prêmios: ' + (m.premios || 0) + ' · Baralho: ' + (m.baralho || 0);
+  info.textContent = (m.nome || 'Adversário') + (m.conectado === false ? ' (offline)' : '') + ' · Mão: ' + (m.mao || 0) + ' · Prêmios: ' + (m.premios || 0) + ' · Baralho: ' + (m.baralho || 0);
+  // estádio do adversário, quando não há estádio meu na mesa
+  const est = $('estadio');
+  if ((!jogo || !jogo.estadio) && m.estadio && cm[m.estadio]) {
+    const chave = 'estadio::' + m.estadio;
+    mirrorAtual.add(chave);
+    est.innerHTML = '';
+    const e = document.createElement('div');
+    e.className = 'slot-estadio com-carta' + (recemEntrou('m:' + chave) ? ' entrar' : '');
+    if (img(m.estadio)) { const i = document.createElement('img'); i.src = img(m.estadio); e.appendChild(i); }
+    else e.textContent = cm[m.estadio].nome;
+    est.appendChild(e);
+  }
+  mirrorVistos = mirrorAtual;
   info.textContent += ' · [diagnóstico: ativo=' + (m.ativo ? 'sim' : 'não') + ', banco=' + (m.banco ? Object.values(m.banco).filter(Boolean).length : 0) + ', cartas=' + Object.keys(cm).length + ']';
 }
 
@@ -1862,6 +2018,7 @@ function ouvirAcoes() {
 
 function aplicarAcaoRecebida(a) {
   if (!jogo) return;
+  recebendoAcao = true;
   const L = jogo.lados[0];                                  // meu lado
   const alvo = a.alvo || {};
   const inst = alvo.zona === 'ativo' ? L.ativo : L.banco[alvo.indice];
@@ -1874,6 +2031,7 @@ function aplicarAcaoRecebida(a) {
     if (a.modo === 'aplicar' && i < 0) inst.condicoes.push(a.condicao);
     if (a.modo === 'remover' && i >= 0) inst.condicoes.splice(i, 1);
   }
+  recebendoAcao = false;
   mostrarMsg('O adversário aplicou uma ação em ' + nomeDe(inst) + '.');
   renderJogo();
 }
@@ -1916,6 +2074,7 @@ function pedirValorOnline(tipo, pc, alvo) {
   const fechar = document.createElement('button');
   fechar.className = 'btn sec'; fechar.textContent = 'Cancelar'; fechar.onclick = () => fecharMenu();
   corpo.appendChild(fechar);
+  atualizarGiro();
   $('menu').hidden = false;
 }
 
@@ -1960,6 +2119,7 @@ function anexarListeners() {
   online.db.ref(base + '/jogadores').on('value', snap => {
     const ids = Object.keys(snap.val() || {});
     online.oponente = ids.find(k => k !== online.uid) || null;
+    online.nomeOponente = online.oponente ? (snap.val()[online.oponente] || {}).nome : null;
     statusOnline(online.oponente ? 'Os 2 jogadores estão na sala. Partida conectada.' : 'Aguardando o adversário entrar com o código ' + online.codigo + '...', online.oponente ? 'ok' : 'aviso');
     if (jogo) renderJogo();
   });
@@ -1976,11 +2136,32 @@ function anexarListeners() {
     snap.ref.remove();
     aplicarAcaoRecebida(a);
   });
+  online.db.ref(base + '/chat').limitToLast(100).on('child_added', snap => mostrarMensagemChat(snap.val() || {}));
   online.db.ref(base + '/turno').on('value', snap => {
     const t = snap.val();
     if (!t) { if (online.criador) online.db.ref(base + '/turno').set({ vez: online.uid, numero: 1, quando: Date.now() }); return; }
     aplicarTurno(t);
   });
+}
+
+function enviarChat() {
+  if (!online) return;
+  const campo = $('chat-texto');
+  const texto = campo.value.trim();
+  if (!texto) return;
+  online.db.ref('salas/' + online.codigo + '/chat').push({ autor: online.uid, nome: nomeParaUid(online.uid), texto: texto.slice(0, 300), quando: Date.now() });
+  campo.value = '';
+}
+
+function mostrarMensagemChat(m) {
+  const box = $('chat-msgs');
+  const linha = document.createElement('div');
+  const quem = document.createElement('strong');
+  quem.textContent = (m.nome || 'Jogador') + ': ';
+  quem.style.color = m.autor === (online && online.uid) ? 'var(--gold)' : 'var(--text)';
+  linha.append(quem, document.createTextNode(m.texto || ''));
+  box.appendChild(linha);
+  box.scrollTop = box.scrollHeight;
 }
 
 function salvarSessao() {
@@ -2026,7 +2207,7 @@ function comecarOnline() {
 function sairSala() {
   if (online && online.db) {
     const base = 'salas/' + online.codigo;
-    ['lados', 'jogadores', 'acoes', 'turno'].forEach(n => online.db.ref(base + '/' + n).off());
+    ['lados', 'jogadores', 'acoes', 'turno', 'chat'].forEach(n => online.db.ref(base + '/' + n).off());
     online.db.ref('.info/connected').off();
   }
   online = null;
