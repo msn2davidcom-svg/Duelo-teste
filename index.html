@@ -1018,6 +1018,7 @@ function passarVez() {
 }
 
 function encerrarTurno() {
+  if (online) { encerrarTurnoOnline(); return; }
   if (!jogo) return;
   const antes = jogo.turno;
   executar('Encerrou o turno', () => { passarVez(); return null; });
@@ -1040,13 +1041,19 @@ function verificarFim() {
 }
 
 // -------- menus e listas --------
-function abrirMenu(titulo, opcoes, info) {
+function abrirMenu(titulo, opcoes, info, instCarta) {
   $('menu-titulo').textContent = titulo;
   const corpo = $('menu-opcoes');
   corpo.className = 'menu-opcoes';
   corpo.innerHTML = '';
+  if (instCarta) {
+    const g = document.createElement('div');
+    g.className = 'visu-carta';
+    g.appendChild(criarImagemOuNome(cartas[instCarta.uid]));
+    corpo.appendChild(g);
+  }
   if (info) { const p = document.createElement('div'); p.className = 'aviso'; p.textContent = info; corpo.appendChild(p); }
-  opcoes.filter(o => o.texto !== 'Fechar').forEach(o => {
+  opcoes.filter(o => o.texto !== 'Fechar' && !(instCarta && o.texto === 'Visualizar carta')).forEach(o => {
     const b = document.createElement('button');
     b.className = 'btn sec'; b.textContent = o.texto; b.disabled = !!o.desabilitado;
     b.onclick = () => { fecharMenu(); const err = o.fn ? o.fn() : null; if (err) mostrarMsg(err); renderJogo(); };
@@ -1137,7 +1144,7 @@ function menuCartaMao(i) {
       return null;
     } },
     { texto: 'Descartar', fn: () => executar('Descartou ' + nomeDe(i), () => mover(i, dono, 'descarte')) }
-  ], info);
+  ], info, i);
 }
 
 function visualizarCarta(i) {
@@ -1254,7 +1261,7 @@ function menuNoJogo(i, zona) {
     linhas.push('Fraqueza: ' + (d.fraqueza || '-') + ' · Resistência: ' + (d.resistencia || '-') + ' · Recuo: ' + (d.recuo ?? '-'));
   }
   if (d.semDados) linhas.push('Sem regras cadastradas.');
-  abrirMenu(nomeDe(i), ops, linhas.join('\n'));
+  abrirMenu(nomeDe(i), ops, linhas.join('\n'), i);
 }
 
 function menuBaralho(dono) {
@@ -1285,8 +1292,9 @@ function verDescarte(dono) {
     fn: () => abrirMenu(nomeDe(i), [
       { texto: 'Visualizar carta', fn: () => { visualizarCarta(i); return null; } },
       { texto: 'Enviar ao banco...', fn: () => { abrirMenu('Escolha o espaço do banco', opcoesSlots(i, dono)); return null; } },
+      { texto: 'Enviar ao ativo', fn: () => executar('Pegou ' + nomeDe(i) + ' do descarte para o ativo', () => mover(i, dono, 'ativo')) },
       { texto: 'Enviar para a mão', fn: () => executar('Pegou ' + nomeDe(i) + ' do descarte', () => mover(i, dono, 'mao')) }
-    ])
+    ], null, i)
   })), 'O descarte está vazio.');
 }
 
@@ -1586,7 +1594,7 @@ function renderJogo() {
   $('btn-encerrar').disabled = jogo.vencedor !== null;
   $('btn-comprar').disabled = jogo.vencedor !== null;
   verificarFim();
-  if (online) { renderMirror(); publicarEstado(); }
+  if (online) { renderMirror(); publicarEstado(); $('btn-encerrar').disabled = !meuTurno() || !online.oponente; salvarSessao(); }
 }
 
 function abrirInicio() {
@@ -1701,6 +1709,8 @@ function gerarCodigoSala() {
   return c;
 }
 
+function deckNomeSelecionado() { const v = $('deck-online').value; return decksSalvos[v] ? decksSalvos[v].nome : null; }
+
 function deckOnlineEscolhido() {
   const v = $('deck-online').value;
   if (v === '' || !decksSalvos[v]) return null;
@@ -1718,7 +1728,7 @@ function criarSala() {
   if (!deck) { statusOnline('Escolha um deck salvo antes de criar a sala.', 'erro'); return; }
   entrarAnonimo().then(user => {
     const codigo = gerarCodigoSala();
-    online = { codigo, uid: user.uid, db, deck, mirror: null };
+    online = { codigo, uid: user.uid, db, deck, deckNome: deckNomeSelecionado(), mirror: null, criador: true };
     return db.ref('salas/' + codigo + '/jogadores/' + user.uid).set({ nome: 'Jogador ' + user.uid.slice(0, 4), entrou: Date.now() })
       .then(() => comecarOnline());
   }).catch(err => statusOnline('Não consegui criar a sala: ' + err.message, 'erro'));
@@ -1733,39 +1743,11 @@ function entrarSala() {
   entrarAnonimo().then(user => db.ref('salas/' + codigo + '/jogadores').once('value').then(snap => {
     if (!snap.exists()) throw new Error('Sala não encontrada. Confira o código.');
     return db.ref('salas/' + codigo + '/jogadores/' + user.uid).set({ nome: 'Jogador ' + user.uid.slice(0, 4), entrou: Date.now() })
-      .then(() => { online = { codigo, uid: user.uid, db, deck, mirror: null }; comecarOnline(); });
+      .then(() => { online = { codigo, uid: user.uid, db, deck, deckNome: deckNomeSelecionado(), mirror: null, criador: false }; comecarOnline(); });
   })).catch(err => statusOnline('Não consegui entrar: ' + err.message, 'erro'));
 }
 
-function comecarOnline() {
-  if (!online) return;
-  iniciarDuelo(online.deck, online.deck, 'livre');
-  ultimoPublicado = ''; cartasEnviadas = false;
-  $('codigo-online').textContent = 'Código da sala: ' + online.codigo;
-  const base = 'salas/' + online.codigo;
-  online.db.ref(base + '/jogadores').on('value', snap => {
-    const n = Object.keys(snap.val() || {}).length;
-    statusOnline(n >= 2 ? 'Os 2 jogadores estão na sala. Partida conectada.' : 'Aguardando o adversário entrar com o código ' + online.codigo + '...', n >= 2 ? 'ok' : 'aviso');
-  });
-  online.db.ref(base + '/lados').on('value', snap => {
-    const v = snap.val() || {};
-    const outro = Object.keys(v).find(k => k !== online.uid);
-    online.mirror = outro ? v[outro] : null;
-    renderMirror();
-  });
-  irPara('batalha');
-  publicarEstado();
-}
 
-function sairSala() {
-  if (online && online.db) {
-    online.db.ref('salas/' + online.codigo + '/lados').off();
-    online.db.ref('salas/' + online.codigo + '/jogadores').off();
-  }
-  online = null;
-  $('codigo-online').textContent = '';
-  statusOnline('Você saiu da sala. O jogo voltou ao modo local.');
-}
 
 function cartasParaPublicar() {
   const obj = {};
@@ -1819,7 +1801,7 @@ function renderMirror() {
   const m = online.mirror;
   const cm = (m && m.cartas) || {};
   const img = uid => cm[uid] && cm[uid].imagem ? cm[uid].imagem : null;
-  const slot = (pc, classe, rotulo) => {
+  const slot = (pc, classe, rotulo, alvo) => {
     const d = document.createElement('div');
     d.className = classe + (pc ? ' com-carta' : '');
     if (pc) {
@@ -1833,6 +1815,7 @@ function renderMirror() {
         d.appendChild(cd);
       }
     } else { d.textContent = rotulo || ''; }
+    if (pc && alvo) d.onclick = () => menuAlvoOnline(pc, alvo);
     return d;
   };
   if (!m) {
@@ -1840,9 +1823,9 @@ function renderMirror() {
     boxBanco.innerHTML = ''; boxMao.innerHTML = ''; boxPremios.innerHTML = ''; boxBaralho.innerHTML = ''; boxDesc.innerHTML = ''; info.textContent = '';
     return;
   }
-  boxAtivo.innerHTML = ''; boxAtivo.appendChild(slot(m.ativo, 'slot-ativo', 'Sem Ativo'));
+  boxAtivo.innerHTML = ''; boxAtivo.appendChild(slot(m.ativo, 'slot-ativo', 'Sem Ativo', { zona: 'ativo' }));
   boxBanco.innerHTML = '';
-  for (let k = 0; k < 5; k++) boxBanco.appendChild(slot((m.banco || [])[k] || null, 'slot', ''));
+  for (let k = 0; k < 5; k++) boxBanco.appendChild(slot((m.banco || [])[k] || null, 'slot', '', { zona: 'banco', indice: k }));
   boxPremios.innerHTML = '';
   for (let k = 0; k < Math.min(6, m.premios || 0); k++) { const v = document.createElement('div'); v.className = 'verso verso-grade'; boxPremios.appendChild(v); }
   const rp = document.createElement('div'); rp.className = 'rotulo'; rp.textContent = 'Prêmios ' + (m.premios || 0); boxPremios.appendChild(rp);
@@ -1853,8 +1836,203 @@ function renderMirror() {
   boxMao.innerHTML = '';
   for (let k = 0; k < (m.mao || 0); k++) { const v = document.createElement('div'); v.className = 'verso'; v.style.width = '40px'; boxMao.appendChild(v); }
   if (!(m.mao || 0)) boxMao.innerHTML = '<div class="aviso" style="margin:0">Mão vazia</div>';
-  info.textContent = 'Adversário · Mão: ' + (m.mao || 0) + ' · Prêmios: ' + (m.premios || 0) + ' · Baralho: ' + (m.baralho || 0);
+  info.textContent = 'Adversário' + (m.conectado === false ? ' (offline)' : '') + ' · Mão: ' + (m.mao || 0) + ' · Prêmios: ' + (m.premios || 0) + ' · Baralho: ' + (m.baralho || 0);
   info.textContent += ' · [diagnóstico: ativo=' + (m.ativo ? 'sim' : 'não') + ', banco=' + (m.banco ? Object.values(m.banco).filter(Boolean).length : 0) + ', cartas=' + Object.keys(cm).length + ']';
+}
+
+// ---------- Fase 2: ações no Pokémon do adversário ----------
+function enviarAcao(obj) {
+  if (!online) return;
+  obj.autor = online.uid;
+  obj.quando = Date.now();
+  online.db.ref('salas/' + online.codigo + '/acoes').push(obj);
+  mostrarMsg('Ação enviada ao adversário.');
+}
+
+function ouvirAcoes() {
+  const ref = online.db.ref('salas/' + online.codigo + '/acoes');
+  ref.on('child_added', snap => {
+    const a = snap.val();
+    if (!a || a.autor === online.uid) return;            // ações próprias ficam para o adversário
+    if ((a.quando || 0) < online.inicio - 5000) { snap.ref.remove(); return; }
+    snap.ref.remove();                                      // quem recebe aplica e apaga
+    aplicarAcaoRecebida(a);
+  });
+}
+
+function aplicarAcaoRecebida(a) {
+  if (!jogo) return;
+  const L = jogo.lados[0];                                  // meu lado
+  const alvo = a.alvo || {};
+  const inst = alvo.zona === 'ativo' ? L.ativo : L.banco[alvo.indice];
+  if (!inst) return;
+  if (a.tipo === 'dano') aplicarDano(inst, a.valor);
+  else if (a.tipo === 'cura') aplicarCura(inst, a.valor);
+  else if (a.tipo === 'aumento') aplicarAumento(inst, a.valor);
+  else if (a.tipo === 'condicao') {
+    const i = inst.condicoes.indexOf(a.condicao);
+    if (a.modo === 'aplicar' && i < 0) inst.condicoes.push(a.condicao);
+    if (a.modo === 'remover' && i >= 0) inst.condicoes.splice(i, 1);
+  }
+  mostrarMsg('O adversário aplicou uma ação em ' + nomeDe(inst) + '.');
+  renderJogo();
+}
+
+function menuAlvoOnline(pc, alvo) {
+  const cm = (online.mirror && online.mirror.cartas) || {};
+  const nome = cm[pc.uid] ? cm[pc.uid].nome : 'Pokémon';
+  const tem = c => (pc.condicoes || []).indexOf(c) >= 0;
+  const ops = [
+    { texto: 'Aplicar dano...', fn: () => { pedirValorOnline('dano', pc, alvo); return null; } },
+    { texto: 'Aplicar cura...', fn: () => { pedirValorOnline('cura', pc, alvo); return null; } },
+    { texto: 'Aumento de vida...', fn: () => { pedirValorOnline('aumento', pc, alvo); return null; } }
+  ];
+  CONDICOES.forEach(c => ops.push({
+    texto: (tem(c.id) ? 'Remover ' : 'Aplicar ') + c.icone + ' ' + c.rotulo,
+    fn: () => { enviarAcao({ tipo: 'condicao', alvo, condicao: c.id, modo: tem(c.id) ? 'remover' : 'aplicar' }); return null; }
+  }));
+  abrirMenu(nome, ops);
+}
+
+function pedirValorOnline(tipo, pc, alvo) {
+  $('menu-titulo').textContent = tipo === 'dano' ? 'Dano no adversário' : tipo === 'cura' ? 'Cura no adversário' : 'Aumento de vida no adversário';
+  const corpo = $('menu-opcoes');
+  corpo.className = 'menu-opcoes';
+  corpo.innerHTML = '';
+  const campo = document.createElement('input');
+  campo.type = 'number'; campo.min = '1'; campo.value = '10';
+  campo.style.cssText = 'width:100%;padding:8px;background:var(--panel-2);border:1px solid var(--line);border-radius:6px;color:var(--text)';
+  corpo.appendChild(campo);
+  const enviar = document.createElement('button');
+  enviar.className = 'btn';
+  enviar.textContent = 'Enviar';
+  enviar.onclick = () => {
+    const v = parseInt(campo.value, 10);
+    if (!v || v <= 0) { mostrarMsg('Digite um número maior que zero.'); return; }
+    fecharMenu();
+    enviarAcao({ tipo, alvo, valor: v });
+  };
+  corpo.appendChild(enviar);
+  const fechar = document.createElement('button');
+  fechar.className = 'btn sec'; fechar.textContent = 'Cancelar'; fechar.onclick = () => fecharMenu();
+  corpo.appendChild(fechar);
+  $('menu').hidden = false;
+}
+
+// ---------- Fase 3: turno, sessão e reconexão ----------
+function meuTurno() { return !!(online && online.turno && online.turno.vez === online.uid); }
+
+function encerrarTurnoOnline() {
+  if (!meuTurno()) { mostrarMsg('Aguarde a sua vez.'); return; }
+  if (!online.oponente) { mostrarMsg('Aguardando o adversário entrar na sala.'); return; }
+  online.db.ref('salas/' + online.codigo + '/turno').set({ vez: online.oponente, numero: online.turno.numero + 1, quando: Date.now() });
+  mostrarMsg('Turno passado para o adversário.');
+}
+
+function aplicarTurno(t) {
+  const anterior = online.turno;
+  online.turno = t;
+  if (!jogo) return;
+  const novoAtual = t.vez === online.uid ? 0 : 1;
+  const trocouNumero = t.numero !== jogo.turno;
+  jogo.turno = t.numero;
+  jogo.atual = novoAtual;
+  if (trocouNumero) jogo.flags[novoAtual] = { energia: false, recuou: false, comprou: false };
+  if (anterior && trocouNumero) mostrarProximoTurno();
+  mostrarMsg(meuTurno() ? 'É a sua vez (turno ' + t.numero + ').' : 'Vez do adversário (turno ' + t.numero + ').');
+  renderJogo();
+  salvarSessao();
+}
+
+function anexarListeners() {
+  const base = 'salas/' + online.codigo;
+  online.db.ref('.info/connected').on('value', snap => {
+    if (!online) return;
+    if (snap.val() === true) {
+      const conect = online.db.ref(base + '/lados/' + online.uid + '/conectado');
+      conect.onDisconnect().set(false);
+      conect.set(true);
+      statusOnline('Conectado à sala ' + online.codigo + '.', 'ok');
+    } else {
+      statusOnline('Conexão caiu. Tentando reconectar...', 'erro');
+    }
+  });
+  online.db.ref(base + '/jogadores').on('value', snap => {
+    const ids = Object.keys(snap.val() || {});
+    online.oponente = ids.find(k => k !== online.uid) || null;
+    statusOnline(online.oponente ? 'Os 2 jogadores estão na sala. Partida conectada.' : 'Aguardando o adversário entrar com o código ' + online.codigo + '...', online.oponente ? 'ok' : 'aviso');
+    if (jogo) renderJogo();
+  });
+  online.db.ref(base + '/lados').on('value', snap => {
+    const v = snap.val() || {};
+    const outro = Object.keys(v).find(k => k !== online.uid);
+    online.mirror = outro ? v[outro] : null;
+    renderMirror();
+  });
+  online.db.ref(base + '/acoes').on('child_added', snap => {
+    const a = snap.val();
+    if (!a || a.autor === online.uid) return;
+    if ((a.quando || 0) < online.inicio - 5000) { snap.ref.remove(); return; }
+    snap.ref.remove();
+    aplicarAcaoRecebida(a);
+  });
+  online.db.ref(base + '/turno').on('value', snap => {
+    const t = snap.val();
+    if (!t) { if (online.criador) online.db.ref(base + '/turno').set({ vez: online.uid, numero: 1, quando: Date.now() }); return; }
+    aplicarTurno(t);
+  });
+}
+
+function salvarSessao() {
+  if (!online || !jogo) return;
+  try {
+    localStorage.setItem('duelo-online-sessao', JSON.stringify({ codigo: online.codigo, uid: online.uid, deckNome: online.deckNome, jogo }));
+  } catch (e) { /* espaço cheio: a sessão não fica guardada */ }
+}
+
+function restaurarSessaoOnline() {
+  let sessao;
+  try { sessao = JSON.parse(localStorage.getItem('duelo-online-sessao') || 'null'); } catch (e) { sessao = null; }
+  if (!sessao || typeof firebase === 'undefined') return;
+  const db = prepararFirebase();
+  const idx = decksSalvos.findIndex(d => d.nome === sessao.deckNome);
+  if (idx < 0) return;
+  firebase.auth().onAuthStateChanged(user => {
+    if (!user || online || user.uid !== sessao.uid) return;
+    const deck = deckDoSeletor(idx);
+    online = { codigo: sessao.codigo, uid: user.uid, db, deck, deckNome: sessao.deckNome, mirror: null, inicio: Date.now(), criador: false };
+    jogo = sessao.jogo;
+    $('campo').hidden = false;
+    $('inicio').hidden = true;
+    $('codigo-online').textContent = 'Código da sala: ' + online.codigo;
+    anexarListeners();
+    renderJogo();
+    irPara('batalha');
+    mostrarMsg('Partida retomada da sala ' + online.codigo + '.');
+  });
+}
+
+function comecarOnline() {
+  if (!online) return;
+  online.inicio = Date.now();
+  iniciarDuelo(online.deck, online.deck, 'livre');
+  ultimoPublicado = ''; cartasEnviadas = false;
+  $('codigo-online').textContent = 'Código da sala: ' + online.codigo;
+  anexarListeners();
+  publicarEstado();
+  irPara('batalha');
+}
+
+function sairSala() {
+  if (online && online.db) {
+    const base = 'salas/' + online.codigo;
+    ['lados', 'jogadores', 'acoes', 'turno'].forEach(n => online.db.ref(base + '/' + n).off());
+    online.db.ref('.info/connected').off();
+  }
+  online = null;
+  try { localStorage.removeItem('duelo-online-sessao'); } catch (e) { }
+  $('codigo-online').textContent = '';
+  statusOnline('Você saiu da sala. O jogo voltou ao modo local.');
 }
 // ======================== fim modo online ========================
 
@@ -1886,6 +2064,7 @@ function garantirDecksProntos() {
   garantirDecksProntos();
   restaurarEditor();
   renderDecksSalvos();
+  restaurarSessaoOnline();
 })();
 </script>
 </body>
